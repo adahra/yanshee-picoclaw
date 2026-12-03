@@ -91,6 +91,20 @@ python3 yanshee_cli.py vision '{"task": "face_quantity"}'
 
 **Daftar tool CLI lengkap**: `status`, `volume`, `led`, `speak_id`, `motions`, `play_motion`, `stop_motion`, `walk`, `set_servos`, `get_servos`, `sensors`, `vision`.
 
+### Testing
+
+Tidak ada test runner, framework pengujian, atau CI/CD dalam proyek. Verifikasi dilakukan secara manual:
+```bash
+# Smoke test MCP server
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 yanshee_mcp.py
+
+# Smoke test CLI
+python3 yanshee_cli.py status '{}'
+
+# Smoke test Voice Bridge (membutuhkan mikrofon)
+python3 oapi.py
+```
+
 ## Struktur Direktori
 
 ```
@@ -98,11 +112,27 @@ picoclaw_workspace/
 ├── yanshee_mcp.py      # MCP Server (JSON-RPC 2.0 stdio)
 ├── oapi.py             # Voice Bridge: wake-word → STT → picoclaw → TTS
 ├── yanshee_cli.py      # CLI wrapper untuk tool MCP
-├── AGENT.md            # Instruksi sistem untuk AI agent (tool calling, safety)
-└── __pycache__/        # Bytecode cache (abaikan)
-```
+├── AGENTS.md            # Instruksi sistem untuk AI agent (tool calling, safety)
+├── skills/              # 7 behavioral skill SOP files (SKILL.md each)
+└── __pycache__/         # Bytecode cache (abaikan)
 
-## Protokol Keamanan (lihat `AGENT.md`)
+## Skills (Ekstensi Perilaku Robot)
+
+Direktori `skills/` berisi 7 skill modular yang mendefinisikan perilaku tingkat tinggi untuk robot Yanshee. Setiap skill adalah file `SKILL.md` yang dibaca oleh *agent* (picoclaw) untuk mengetahui *Standard Operating Procedure* (SOP) saat menjalankan tugas tertentu.
+
+| Skill | Deskripsi | Kapan Digunakan |
+|-------|-----------|-----------------|
+| `espeak-tts` | Notifikasi suara otomatis setiap tugas selesai via eSpeak TTS | Selalu aktif sebagai *hook* pasca-tugas |
+| `yanshee-active-vision` | Panduan pemindaian kamera: wajah, ekspresi, gestur, warna, objek, QR | Saat diminta melihat/mengenali/memindai |
+| `yanshee-embodied-assistant` | Interaksi verbal + LED + gestur alami (sapaan, jawab, hormat, setuju) | Setiap respons langsung ke pengguna |
+| `yanshee-guardian-patrol` | Patroli mandiri: cek kesehatan hardware + deteksi wajah ruangan | Cron job / mode penjaga ruangan |
+| `yanshee-interactive-quiz` | Kuis interaktif Bahasa Indonesia (jawab via gestur/jempol/warna) | Mode edukasi / permainan |
+| `yanshee-puppeteer` | Kontrol presisi 17 servo untuk pose kustom di luar gerakan bawaan | Pose spesifik: menunjuk, hormat, tengok ke arah |
+| `yanshee-safety-guard` | Protokol wajib: cek baterai, charging, rintangan <25cm, keseimbangan sebelum bergerak | **WAJIB** sebelum `walk_gait` / gerakan ekstrem |
+
+Semua skill dirancang agar *composable*: agent memuat skill yang relevan saja per tugas, mencegah *context window* penuh.
+
+## Protokol Keamanan (lihat `AGENTS.md`)
 
 1. **Berjalan aman**: Cek sensor jarak (`read_all_sensors`) sebelum `walk_gait`. Batalkan jika halangan < 25 cm. Maksimal 10 langkah per perintah.
 2. **Pemulihan postur**: Setelah gerakan ekstrem (crouch, bend), panggil `play_motion {"name": "reset"}`.
