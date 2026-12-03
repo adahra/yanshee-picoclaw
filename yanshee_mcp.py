@@ -36,12 +36,24 @@ def ucapkan_gtts(teks):
     teks_bersih = format_teks_natural(teks)
     if not teks_bersih:
         return False
-
-    lock_fp = open(AUDIO_LOCK_FILE, "w")
+    # Pastikan file kunci ada (r+ membutuhkannya)
+    if not os.path.exists(AUDIO_LOCK_FILE):
+        open(AUDIO_LOCK_FILE, "w").close()
+    lock_fp = open(AUDIO_LOCK_FILE, "r+")
     try:
         fcntl.flock(lock_fp, fcntl.LOCK_EX)
-        # Tulis timestamp ke lock file agar mtime diperbarui (untuk deteksi oapi.py)
-        lock_fp.write(str(time.time()))
+        # Baca token lalu increment (sequence number) untuk koordinasi dengan oapi.py.
+        # oapi.py membaca token ini; jika tidak berubah setelah panggilan PicoClaw,
+        # berarti MCP tidak menyalahtugaskan TTS -> oapi.py jadi fallback.
+        lock_fp.seek(0)
+        existing = lock_fp.read().strip()
+        try:
+            token = int(existing) + 1
+        except ValueError:
+            token = 1
+        lock_fp.seek(0)
+        lock_fp.truncate()
+        lock_fp.write(str(token))
         lock_fp.flush()
 
         YanAPI.set_robot_led(type="button", color="green", mode="on")

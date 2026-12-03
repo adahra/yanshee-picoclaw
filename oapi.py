@@ -28,13 +28,24 @@ def get_lock_mtime():
     except OSError:
         return 0.0
 
+def read_tts_token():
+    """Membaca token (nomor urut) dari file kunci TTS yang ditulis oleh MCP."""
+    try:
+        with open(AUDIO_LOCK_FILE, "r") as lock_fp:
+            return int(lock_fp.read().strip())
+    except (OSError, ValueError):
+        return 0
+
 def is_robot_speaking():
-    """Memeriksa apakah lock file TTS sedang dikunci oleh proses lain (robot sedang bicara)."""
+    """Memeriksa apakah lock file TTS sedang dikunci oleh proses lain (robot sedang bicara).
+
+    Buka dengan mode 'r+' (baca/tulis, tanpa truncate) agar mtime file tidak berubah
+    dan konten token yang ditulis MCP tetap terjaga."""
     if not os.path.exists(AUDIO_LOCK_FILE):
         return False
 
     try:
-        with open(AUDIO_LOCK_FILE, "w") as lock_fp:
+        with open(AUDIO_LOCK_FILE, "r+") as lock_fp:
             fcntl.flock(lock_fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.flock(lock_fp, fcntl.LOCK_UN)
             return False
@@ -54,7 +65,11 @@ def bersihkan_output_picoclaw(raw_output):
     teks = ansi_escape.sub('', raw_output)
 
     if "🦞" in teks:
-        teks = teks.split("🦞", 1)
+        parts = teks.split("🦞", 1)
+        if len(parts) > 1:
+            teks = parts[1]
+        else:
+            teks = parts[0]
     else:
         baris_bersih = [
             baris for baris in teks.splitlines()
@@ -116,6 +131,21 @@ def kirim_ke_picoclaw(pesan_user):
 
     return "Maaf, saya mengalami kendala memproses permintaan itu."
 
+def periksa_baterai(batas_persen=15):
+    """Memeriksa level baterai robot dan memperingatkan jika di bawah batas dan tidak sedang diisi."""
+    try:
+        res = YanAPI.get_robot_battery_info()
+        data = res.get("data", res) if isinstance(res, dict) else {}
+        persen = data.get("percent", -1)
+        mengisi = data.get("charging", 0)
+        if isinstance(persen, (int, float)) and 0 <= persen <= 100 and not mengisi and persen < batas_persen:
+            print("[Baterai rendah] {}% - mengingatkan pengguna.".format(int(persen)))
+            ucapkan_gtts("Perhatian, baterai robot hanya {} persen. Segera cas ulang ya.".format(int(persen)))
+            return True
+    except Exception as e:
+        print("[Periksa baterai gagal]: {}".format(e))
+    return False
+
 def main():
     print("=== Sistem Suara Yanshee -> picoclaw agent Aktif ===")
     print("Kata pemicu: {}".format(", ".join(WAKE_WORDS)))
@@ -172,19 +202,22 @@ def main():
 
                 YanAPI.set_robot_led(type="button", color="yellow", mode="breath")
 
-                # Catat timestamp file kunci TTS sebelum PicoClaw berjalan
-                mtime_sebelum = get_lock_mtime()
+                # Catat token file kunci TTS sebelum PicoClaw berjalan
+                token_sebelum = read_tts_token()
                 jawaban = kirim_ke_picoclaw(perintah_user)
                 print("Yanshee: {}".format(jawaban))
 
                 # Tunggu jika MCP sedang membacakan jawaban secara asinkron
                 tunggu_selesai_bicara()
-                mtime_sesudah = get_lock_mtime()
+                token_sesudah = read_tts_token()
 
-                # Fallback: Jika MCP tidak memanggil speak_indonesian sama sekali, oapi.py yang membacakannya
-                if mtime_sesudah == mtime_sebelum and jawaban:
+                # Fallback: Jika MCP tidak memanggil speak_indonesian sama sekali,
+                # token tidak berubah -> oapi.py yang membacakannya
+                if token_sesudah == token_sebelum and jawaban:
                     print("[Fallback TTS] Membacakan respons teks dari PicoClaw...")
                     ucapkan_gtts(jawaban)
+
+                periksa_baterai()
 
                 YanAPI.set_robot_led(type="button", color="cyan", mode="breath")
                 print("\n[STANDBY] Menunggu panggilan berikutnya...")
